@@ -513,7 +513,8 @@ static Value YAMLNodeToValueImpl(const YAML::Node &node, const LogicalType &targ
 		}
 		// If target type is STRUCT or LIST but we have a scalar, return NULL
 		// This handles type mismatches where schema detection saw a different type
-		if (target_type.id() == LogicalTypeId::STRUCT || target_type.id() == LogicalTypeId::LIST) {
+		if (target_type.id() == LogicalTypeId::STRUCT || target_type.id() == LogicalTypeId::LIST ||
+		    target_type.id() == LogicalTypeId::MAP) {
 			return MismatchedValue(node, target_type, strict);
 		}
 		return Value(scalar_value); // Default to string
@@ -556,6 +557,18 @@ static Value YAMLNodeToValueImpl(const YAML::Node &node, const LogicalType &targ
 	case YAML::NodeType::Map: {
 		if (target_type.id() == LogicalTypeId::VARCHAR) {
 			return Value(YAMLNodeToFlowText(node));
+		}
+		if (target_type.id() == LogicalTypeId::MAP) {
+			// Each key and value reads as a STRUCT field of the same type does, in the order of the document
+			const auto &key_type = MapType::KeyType(target_type);
+			const auto &value_type = MapType::ValueType(target_type);
+			vector<Value> keys;
+			vector<Value> values;
+			for (auto it = node.begin(); it != node.end(); ++it) {
+				keys.push_back(YAMLNodeToValueImpl(it->first, key_type, strict, budget, nullptr, string()));
+				values.push_back(YAMLNodeToValueImpl(it->second, value_type, strict, budget, nullptr, string()));
+			}
+			return Value::MAP(key_type, value_type, std::move(keys), std::move(values));
 		}
 		if (target_type.id() != LogicalTypeId::STRUCT) {
 			return MismatchedValue(node, target_type, strict);
