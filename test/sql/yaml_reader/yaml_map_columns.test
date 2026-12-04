@@ -97,3 +97,53 @@ SELECT m FROM read_yaml('test/yaml/map_columns/scalar.yaml', columns={'m': 'MAP(
 ----
 {a=x}
 NULL
+
+#--- A mapping whose keys cannot form a MAP: a null key, or a key that appears twice (#92 review F1)
+# A MAP cannot hold a NULL key or a repeated key, so such a mapping does not fit the MAP column. It is an error, or a
+# NULL map with ignore_errors. The error, or the NULL, is that row's alone: the rows after it are read.
+# A STRUCT field keeps the first of two equal keys, but a MAP has no field to choose for, so a repeated key is a
+# mismatch, as in DuckDB's JSON-to-MAP cast.
+
+query II
+SELECT id, m FROM read_yaml('test/yaml/map_columns/null_key.yaml', columns={'id': 'INTEGER', 'm': 'MAP(VARCHAR, VARCHAR)'}, ignore_errors=true) ORDER BY id;
+----
+1	{a=x}
+2	NULL
+3	{b=z}
+
+query II
+SELECT id, m FROM read_yaml('test/yaml/map_columns/dup_key.yaml', columns={'id': 'INTEGER', 'm': 'MAP(VARCHAR, VARCHAR)'}, ignore_errors=true) ORDER BY id;
+----
+1	{a=x}
+2	NULL
+3	{b=z}
+
+# A key that does not fit the key type is NULL with ignore_errors, so the map is NULL, and the later rows are read
+query II
+SELECT id, m FROM read_yaml('test/yaml/map_columns/key_mismatch.yaml', columns={'id': 'INTEGER', 'm': 'MAP(INTEGER, VARCHAR)'}, ignore_errors=true) ORDER BY id;
+----
+1	{1=x}
+2	NULL
+3	{2=y}
+
+# Without ignore_errors each is an error that names the cause
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/null_key.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+Cannot read a map with a null key as MAP(VARCHAR, VARCHAR)
+
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/dup_key.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+Cannot read a map with the key "a" twice as MAP(VARCHAR, VARCHAR)
+
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/key_mismatch.yaml', columns={'m': 'MAP(INTEGER, VARCHAR)'});
+----
+Cannot read "x" as INTEGER
+
+# from_yaml reads a value that does not fit its type as NULL, and a null key is such a value (#92 review F3)
+query I
+SELECT from_yaml(E'~: 1', MAP {'k': 0});
+----
+NULL
