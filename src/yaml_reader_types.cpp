@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <unordered_set>
 
 namespace duckdb {
 
@@ -564,8 +565,21 @@ static Value YAMLNodeToValueImpl(const YAML::Node &node, const LogicalType &targ
 			const auto &value_type = MapType::ValueType(target_type);
 			vector<Value> keys;
 			vector<Value> values;
+			std::unordered_set<string> seen_keys;
 			for (auto it = node.begin(); it != node.end(); ++it) {
-				keys.push_back(YAMLNodeToValueImpl(it->first, key_type, strict, budget, nullptr, string()));
+				auto key = YAMLNodeToValueImpl(it->first, key_type, strict, budget, nullptr, string());
+				// A MAP cannot hold a NULL key or a repeated key. The map does not fit, and Value::MAP would throw past
+				// ignore_errors and lose the rest of the file.
+				if (key.IsNull() || !seen_keys.insert(key.ToString()).second) {
+					if (!strict) {
+						return Value(target_type);
+					}
+					const auto cause = key.IsNull() ? string("a null key") : "the key \"" + key.ToString() + "\" twice";
+					throw InvalidInputException("Cannot read a map with %s as %s. Set 'ignore_errors' to read this map "
+					                            "as NULL.",
+					                            cause, target_type.ToString());
+				}
+				keys.push_back(std::move(key));
 				values.push_back(YAMLNodeToValueImpl(it->second, value_type, strict, budget, nullptr, string()));
 			}
 			return Value::MAP(key_type, value_type, std::move(keys), std::move(values));
