@@ -1,0 +1,163 @@
+# name: test/sql/yaml_reader/yaml_map_columns.test
+# description: A YAML mapping read into an explicit MAP column gives a MAP with the same keys and values (#91)
+# group: [yaml_reader]
+
+require yaml
+
+# The README shows 'settings': 'MAP(VARCHAR, VARCHAR)' under "Complex nested types". A MAP fits a mapping whose keys
+# are data, not a schema, so a STRUCT cannot hold it.
+#
+# The rule for a MAP value is the rule for a STRUCT field of the same type. Under VARCHAR a scalar is its text, and a
+# map or a sequence is its flow text. Under another type, a value that does not fit is an error, or NULL with
+# ignore_errors. A mapping value that is not a mapping is an error too, as it is for a STRUCT column.
+
+#--- The repro from the issue
+query I
+SELECT m FROM read_yaml('test/yaml/map_columns/issue_91.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+{a=1, b=2}
+
+query I
+SELECT typeof(m) FROM read_yaml('test/yaml/map_columns/issue_91.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+MAP(VARCHAR, VARCHAR)
+
+#--- The keys keep the order of the document; an empty mapping is an empty MAP; an absent key is NULL
+query II
+SELECT id, m FROM read_yaml('test/yaml/map_columns/rows.yaml', columns={'id': 'INTEGER', 'm': 'MAP(VARCHAR, VARCHAR)'}) WHERE id <= 3 ORDER BY id;
+----
+1	{a=x, b=y}
+2	{}
+3	NULL
+
+query I
+SELECT cardinality(m) FROM read_yaml('test/yaml/map_columns/rows.yaml', columns={'id': 'INTEGER', 'm': 'MAP(VARCHAR, VARCHAR)'}) WHERE id = 2;
+----
+0
+
+#--- A value that is not a string, under VARCHAR, is read as a STRUCT field of type VARCHAR reads it
+query IIIIII
+SELECT m['n'], m['t'], m['f'], m['z'], m['nest'], m['l'] FROM read_yaml('test/yaml/map_columns/rows.yaml', columns={'id': 'INTEGER', 'm': 'MAP(VARCHAR, VARCHAR)'}) WHERE id = 4;
+----
+5	true	1.5	NULL	{k: v}	[1, 2]
+
+query I
+SELECT m['n'] IS NOT DISTINCT FROM s.n AND m['t'] IS NOT DISTINCT FROM s.t AND m['f'] IS NOT DISTINCT FROM s.f
+   AND m['z'] IS NOT DISTINCT FROM s.z AND m['nest'] IS NOT DISTINCT FROM s.nest AND m['l'] IS NOT DISTINCT FROM s.l
+FROM read_yaml('test/yaml/map_columns/rows.yaml', columns={'id': 'INTEGER', 'm': 'MAP(VARCHAR, VARCHAR)'}) a
+JOIN (SELECT id, m AS s FROM read_yaml('test/yaml/map_columns/rows.yaml', columns={'id': 'INTEGER', 'm': 'STRUCT(n VARCHAR, t VARCHAR, f VARCHAR, z VARCHAR, nest VARCHAR, l VARCHAR)'})) b USING (id)
+WHERE id = 4;
+----
+true
+
+#--- A typed value type: MAP(VARCHAR, INTEGER)
+query I
+SELECT m FROM read_yaml('test/yaml/map_columns/ints.yaml', columns={'m': 'MAP(VARCHAR, INTEGER)'});
+----
+{a=1, b=-2}
+{c=3}
+
+query I
+SELECT typeof(m['a']) FROM read_yaml('test/yaml/map_columns/ints.yaml', columns={'m': 'MAP(VARCHAR, INTEGER)'}) LIMIT 1;
+----
+INTEGER
+
+# A value that does not fit the value type is an error, as for a STRUCT field ...
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/int_mismatch.yaml', columns={'m': 'MAP(VARCHAR, INTEGER)'});
+----
+Cannot read "x" as INTEGER
+
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/int_mismatch.yaml', columns={'m': 'STRUCT(a INTEGER)'});
+----
+Cannot read "x" as INTEGER
+
+# ... or NULL with ignore_errors, and the key stays
+query I
+SELECT m FROM read_yaml('test/yaml/map_columns/int_mismatch.yaml', columns={'m': 'MAP(VARCHAR, INTEGER)'}, ignore_errors=true);
+----
+{a=1}
+{a=NULL}
+
+#--- A key is read with the key type
+query I
+SELECT m[2] FROM read_yaml('test/yaml/map_columns/int_keys.yaml', columns={'m': 'MAP(INTEGER, VARCHAR)'});
+----
+two
+
+#--- A scalar where a mapping is declared is an error, or NULL with ignore_errors, as for a STRUCT column
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/scalar.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+Cannot read "hello" as MAP(VARCHAR, VARCHAR)
+
+query I
+SELECT m FROM read_yaml('test/yaml/map_columns/scalar.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'}, ignore_errors=true);
+----
+{a=x}
+NULL
+
+#--- A mapping whose keys cannot form a MAP: a null key, or a key that appears twice (#92 review F1)
+# A MAP cannot hold a NULL key or a repeated key, so such a mapping does not fit the MAP column. It is an error, or a
+# NULL map with ignore_errors. The error, or the NULL, is that row's alone: the rows after it are read.
+# A STRUCT field keeps the first of two equal keys, but a MAP has no field to choose for, so a repeated key is a
+# mismatch, as in DuckDB's JSON-to-MAP cast.
+
+query II
+SELECT id, m FROM read_yaml('test/yaml/map_columns/null_key.yaml', columns={'id': 'INTEGER', 'm': 'MAP(VARCHAR, VARCHAR)'}, ignore_errors=true) ORDER BY id;
+----
+1	{a=x}
+2	NULL
+3	{b=z}
+
+query II
+SELECT id, m FROM read_yaml('test/yaml/map_columns/dup_key.yaml', columns={'id': 'INTEGER', 'm': 'MAP(VARCHAR, VARCHAR)'}, ignore_errors=true) ORDER BY id;
+----
+1	{a=x}
+2	NULL
+3	{b=z}
+
+# A key that does not fit the key type is NULL with ignore_errors, so the map is NULL, and the later rows are read
+query II
+SELECT id, m FROM read_yaml('test/yaml/map_columns/key_mismatch.yaml', columns={'id': 'INTEGER', 'm': 'MAP(INTEGER, VARCHAR)'}, ignore_errors=true) ORDER BY id;
+----
+1	{1=x}
+2	NULL
+3	{2=y}
+
+# Without ignore_errors each is an error that names the cause
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/null_key.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+Cannot read a map with a null key as MAP(VARCHAR, VARCHAR)
+
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/dup_key.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+Cannot read a map with the key "a" twice as MAP(VARCHAR, VARCHAR)
+
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/key_mismatch.yaml', columns={'m': 'MAP(INTEGER, VARCHAR)'});
+----
+Cannot read "x" as INTEGER
+
+# from_yaml reads a value that does not fit its type as NULL, and a null key is such a value (#92 review F3)
+query I
+SELECT from_yaml(E'~: 1', MAP {'k': 0});
+----
+NULL
+
+#--- Keys with different text that DuckDB counts as equal: 0.0 and -0.0 under DOUBLE
+# Any mapping that DuckDB cannot build into a MAP is a mismatch of that row, never a loss of the later rows.
+query II
+SELECT id, m FROM read_yaml('test/yaml/map_columns/zero_keys.yaml', columns={'id': 'INTEGER', 'm': 'MAP(DOUBLE, VARCHAR)'}, ignore_errors=true) ORDER BY id;
+----
+1	{1.5=x}
+2	NULL
+3	{2.5=y}
+
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/zero_keys.yaml', columns={'m': 'MAP(DOUBLE, VARCHAR)'});
+----
+Cannot read a map as MAP(DOUBLE, VARCHAR)

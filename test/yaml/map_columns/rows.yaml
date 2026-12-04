@@ -1,0 +1,7 @@
+- id: 1
+  m: {a: x, b: y}
+- id: 2
+  m: {}
+- id: 3
+- id: 4
+  m: {n: 5, t: true, f: 1.5, z: null, nest: {k: v}, l: [1, 2]}

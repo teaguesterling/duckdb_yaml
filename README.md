@@ -488,6 +488,8 @@ SELECT * FROM read_yaml('nested.yaml', columns={
 });
 ```
 
+A `MAP` column reads a YAML mapping whose keys are data, not a schema. The keys keep the order of the document. Each key and each value reads as a `STRUCT` field of the same type does. A scalar in a `MAP` column is an error, or NULL with `ignore_errors=true`, as it is in a `STRUCT` column. A null or repeated key makes the map an error, or NULL with `ignore_errors=true`. A key is compared after it is read as the key type, so under `MAP(INTEGER, ...)` the keys `1` and `01` count as one key. In v1.12.2 and earlier, a mapping in a `MAP` column was an error, and a string such as `"{a=1}"` was cast to a `MAP`.
+
 ## Multi-document and Sequence Handling
 
 YAML files can contain multiple documents separated by `---` or top-level sequences. Both are handled automatically:
