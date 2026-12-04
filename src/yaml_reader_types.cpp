@@ -9,6 +9,7 @@
 #include "duckdb/common/types/time.hpp"
 #include "duckdb/common/types/uuid.hpp"
 #include "duckdb/common/types.hpp"
+#include "duckdb/common/error_data.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -582,7 +583,17 @@ static Value YAMLNodeToValueImpl(const YAML::Node &node, const LogicalType &targ
 				keys.push_back(std::move(key));
 				values.push_back(YAMLNodeToValueImpl(it->second, value_type, strict, budget, nullptr, string()));
 			}
-			return Value::MAP(key_type, value_type, std::move(keys), std::move(values));
+			// The check above compares text, so keys that DuckDB counts as equal (0.0 and -0.0) still reach Value::MAP.
+			// Any map it cannot build is a mismatch of this value, never of the whole file.
+			try {
+				return Value::MAP(key_type, value_type, std::move(keys), std::move(values));
+			} catch (const std::exception &e) {
+				if (!strict) {
+					return Value(target_type);
+				}
+				throw InvalidInputException("Cannot read a map as %s: %s Set 'ignore_errors' to read this map as NULL.",
+				                            target_type.ToString(), ErrorData(e).RawMessage());
+			}
 		}
 		if (target_type.id() != LogicalTypeId::STRUCT) {
 			return MismatchedValue(node, target_type, strict);
