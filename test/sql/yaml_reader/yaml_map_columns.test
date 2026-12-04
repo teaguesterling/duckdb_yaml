@@ -147,3 +147,17 @@ query I
 SELECT from_yaml(E'~: 1', MAP {'k': 0});
 ----
 NULL
+
+#--- Keys with different text that DuckDB counts as equal: 0.0 and -0.0 under DOUBLE
+# Any mapping that DuckDB cannot build into a MAP is a mismatch of that row, never a loss of the later rows.
+query II
+SELECT id, m FROM read_yaml('test/yaml/map_columns/zero_keys.yaml', columns={'id': 'INTEGER', 'm': 'MAP(DOUBLE, VARCHAR)'}, ignore_errors=true) ORDER BY id;
+----
+1	{1.5=x}
+2	NULL
+3	{2.5=y}
+
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/zero_keys.yaml', columns={'m': 'MAP(DOUBLE, VARCHAR)'});
+----
+Cannot read a map as MAP(DOUBLE, VARCHAR)
