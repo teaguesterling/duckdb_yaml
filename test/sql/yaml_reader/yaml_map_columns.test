@@ -157,7 +157,8 @@ SELECT id, m FROM read_yaml('test/yaml/map_columns/zero_keys.yaml', columns={'id
 2	NULL
 3	{2.5=y}
 
+# The error names the keys, as the null-key and repeated-key errors do (#92 review N2)
 statement error
 SELECT m FROM read_yaml('test/yaml/map_columns/zero_keys.yaml', columns={'m': 'MAP(DOUBLE, VARCHAR)'});
 ----
-Cannot read a map as MAP(DOUBLE, VARCHAR)
+Cannot read a map with the keys "0.0" and "-0.0", which are equal as DOUBLE, as MAP(DOUBLE, VARCHAR)
