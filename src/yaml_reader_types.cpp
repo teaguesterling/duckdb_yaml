@@ -294,8 +294,13 @@ static bool IsIntegerInexactAsDouble(const YAML::Node &node) {
 }
 
 // Input text quoted in an error, cut so that a hostile file cannot make an error message of its own size.
+// The cut backs off to the start of a UTF-8 character, so the message stays valid UTF-8.
 static string ErrorExcerpt(const string &text) {
-	return text.substr(0, 100);
+	idx_t n = MinValue<idx_t>(text.size(), 100);
+	while (n > 0 && n < text.size() && (static_cast<uint8_t>(text[n]) & 0xC0) == 0x80) {
+		n--;
+	}
+	return text.substr(0, n);
 }
 
 // A value that the column type cannot hold. Strict callers raise an error, because NULL here is data lost in silence.
