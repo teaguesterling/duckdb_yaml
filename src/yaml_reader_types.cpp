@@ -584,10 +584,11 @@ static Value YAMLNodeToValueImpl(const YAML::Node &node, const LogicalType &targ
 				values.push_back(YAMLNodeToValueImpl(it->second, value_type, strict, budget, nullptr, string()));
 			}
 			// The check above compares text, so keys that DuckDB counts as equal (0.0 and -0.0) still reach Value::MAP.
-			// Any map it cannot build is a mismatch of this value, never of the whole file.
+			// A map whose keys it refuses is a mismatch of this value, never of the whole file. Value::MAP raises
+			// InvalidInputException for its key checks; any other exception, such as std::bad_alloc, is not a mismatch.
 			try {
 				return Value::MAP(key_type, value_type, std::move(keys), std::move(values));
-			} catch (const std::exception &e) {
+			} catch (const InvalidInputException &e) {
 				if (!strict) {
 					return Value(target_type);
 				}
