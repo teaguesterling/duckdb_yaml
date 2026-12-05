@@ -174,4 +174,4 @@ Cannot read a map with the key "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 statement error
 SELECT m FROM read_yaml('test/yaml/map_columns/long_key_cast.yaml', columns={'m': 'MAP(UTINYINT, VARCHAR)'});
 ----
-<REGEX>:.*Cannot read a map as MAP\(UTINYINT, VARCHAR\): .{1,100} Set 'ignore_errors' to read this map as NULL\.
+<REGEX>:.*Cannot read a map as MAP\(UTINYINT, VARCHAR\): .{1,100} Set 'ignore_errors' to read this map as NULL\.\n
