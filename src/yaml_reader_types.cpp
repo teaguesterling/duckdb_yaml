@@ -293,6 +293,11 @@ static bool IsIntegerInexactAsDouble(const YAML::Node &node) {
 	return as_double >= 9223372036854775808.0 || static_cast<int64_t>(as_double) != value;
 }
 
+// Input text quoted in an error, cut so that a hostile file cannot make an error message of its own size.
+static string ErrorExcerpt(const string &text) {
+	return text.substr(0, 100);
+}
+
 // A value that the column type cannot hold. Strict callers raise an error, because NULL here is data lost in silence.
 static Value MismatchedValue(const YAML::Node &node, const LogicalType &target_type, bool strict) {
 	if (!strict) {
@@ -300,7 +305,7 @@ static Value MismatchedValue(const YAML::Node &node, const LogicalType &target_t
 	}
 	std::string description;
 	if (node.IsScalar()) {
-		description = "\"" + node.Scalar().substr(0, 100) + "\"";
+		description = "\"" + ErrorExcerpt(node.Scalar()) + "\"";
 	} else if (node.IsMap()) {
 		description = "a map";
 	} else {
@@ -579,8 +584,8 @@ static Value YAMLNodeToValueImpl(const YAML::Node &node, const LogicalType &targ
 				} else {
 					auto seen = seen_keys.insert(key);
 					if (!seen.second) {
-						const auto first = seen.first->ToString();
-						const auto again = key.ToString();
+						const auto first = ErrorExcerpt(seen.first->ToString());
+						const auto again = ErrorExcerpt(key.ToString());
 						cause = first == again ? "the key \"" + again + "\" twice"
 						                       : "the keys \"" + first + "\" and \"" + again +
 						                             "\", which are equal as " + key_type.ToString() + ",";
@@ -607,7 +612,7 @@ static Value YAMLNodeToValueImpl(const YAML::Node &node, const LogicalType &targ
 					return Value(target_type);
 				}
 				throw InvalidInputException("Cannot read a map as %s: %s Set 'ignore_errors' to read this map as NULL.",
-				                            target_type.ToString(), ErrorData(e).RawMessage());
+				                            target_type.ToString(), ErrorExcerpt(ErrorData(e).RawMessage()));
 			}
 		}
 		if (target_type.id() != LogicalTypeId::STRUCT) {
