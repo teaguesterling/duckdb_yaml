@@ -162,3 +162,16 @@ statement error
 SELECT m FROM read_yaml('test/yaml/map_columns/zero_keys.yaml', columns={'m': 'MAP(DOUBLE, VARCHAR)'});
 ----
 Cannot read a map with the keys "0.0" and "-0.0", which are equal as DOUBLE, as MAP(DOUBLE, VARCHAR)
+
+#--- A long key is cut to 100 characters in the error, as a mismatched scalar is (v1.12.3 CISO review F1)
+# A hostile file must not turn one key into an error message of its own size. Each key here is 300 characters.
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/long_dup_key.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+Cannot read a map with the key "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" twice as MAP(VARCHAR, VARCHAR)
+
+# DuckDB's own message for a key it cannot cast holds the key, so it is cut too
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/long_key_cast.yaml', columns={'m': 'MAP(UTINYINT, VARCHAR)'});
+----
+<REGEX>:.*Cannot read a map as MAP\(UTINYINT, VARCHAR\): .{1,100} Set 'ignore_errors' to read this map as NULL\.
