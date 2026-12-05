@@ -162,3 +162,49 @@ statement error
 SELECT m FROM read_yaml('test/yaml/map_columns/zero_keys.yaml', columns={'m': 'MAP(DOUBLE, VARCHAR)'});
 ----
 Cannot read a map with the keys "0.0" and "-0.0", which are equal as DOUBLE, as MAP(DOUBLE, VARCHAR)
+
+#--- A long key is cut to 100 characters in the error, as a mismatched scalar is (v1.12.3 CISO review F1)
+# A hostile file must not turn one key into an error message of its own size. Each key here is 300 characters.
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/long_dup_key.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+Cannot read a map with the key "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" twice as MAP(VARCHAR, VARCHAR)
+
+# DuckDB's own message for a key it cannot cast holds the key, so it is cut too
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/long_key_cast.yaml', columns={'m': 'MAP(UTINYINT, VARCHAR)'});
+----
+<REGEX>:.*Cannot read a map as MAP\(UTINYINT, VARCHAR\): .{1,100} Set 'ignore_errors' to read this map as NULL\.\n
+
+#--- The cut backs off to the start of a character, so the message stays valid UTF-8 (v1.12.3 review G1)
+# Each key holds a multibyte character across byte 100; the message must not end inside it.
+
+# 2-byte é at bytes 99-100
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/utf8_cut_2byte.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+Cannot read a map with the key "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" twice as MAP(VARCHAR, VARCHAR)
+
+# 3-byte € at bytes 98-100
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/utf8_cut_3byte.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+Cannot read a map with the key "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" twice as MAP(VARCHAR, VARCHAR)
+
+# 4-byte emoji at bytes 97-100
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/utf8_cut_4byte.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+Cannot read a map with the key "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" twice as MAP(VARCHAR, VARCHAR)
+
+# 4-byte emoji at bytes 99-102
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/utf8_cut_4byte_off1.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+Cannot read a map with the key "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" twice as MAP(VARCHAR, VARCHAR)
+
+# 2-byte é ends at byte 100, so it stays
+statement error
+SELECT m FROM read_yaml('test/yaml/map_columns/utf8_cut_on_boundary.yaml', columns={'m': 'MAP(VARCHAR, VARCHAR)'});
+----
+Cannot read a map with the key "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaé" twice as MAP(VARCHAR, VARCHAR)
