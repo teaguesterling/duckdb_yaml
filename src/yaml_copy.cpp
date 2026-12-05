@@ -339,8 +339,8 @@ static FileOpenFlags YAMLRowsOpenFlags(ClientContext &context, const string &fil
 
 struct YAMLRowsGlobalState : public GlobalFunctionData {
 	YAMLRowsGlobalState(ClientContext &context, const string &file_path, const YAMLRowsBindData &bind_data)
-	    : writer(FileSystem::GetFileSystem(context), file_path,
-	             YAMLRowsOpenFlags(context, file_path, bind_data.compression)),
+	    : writer(CompatBufferedFileWriter(context, file_path,
+	                                      YAMLRowsOpenFlags(context, file_path, bind_data.compression))),
 	      write_separator(bind_data.separated && bind_data.explicit_start), separated(bind_data.separated) {
 	}
 
@@ -439,16 +439,16 @@ static void YAMLRowsOptions(ClientContext &context, CopyOptionsInput &input) {
 	input.options["explicit_start"] = CopyOption(LogicalType::BOOLEAN, CopyOptionMode::WRITE_ONLY);
 }
 
-static unique_ptr<LocalFunctionData> YAMLRowsInitializeLocal(ExecutionContext &context, FunctionData &bind_data) {
+static unique_ptr<LocalFunctionData> YAMLRowsInitializeLocal(ExecutionContext &context, CompatCopyBindData bind_data) {
 	return make_uniq<YAMLRowsLocalState>();
 }
 
-static unique_ptr<GlobalFunctionData> YAMLRowsInitializeGlobal(ClientContext &context, FunctionData &bind_data,
+static unique_ptr<GlobalFunctionData> YAMLRowsInitializeGlobal(ClientContext &context, CompatCopyBindData bind_data,
                                                                const string &file_path) {
 	return make_uniq<YAMLRowsGlobalState>(context, file_path, bind_data.Cast<YAMLRowsBindData>());
 }
 
-static void YAMLRowsSink(ExecutionContext &context, FunctionData &bind_data, GlobalFunctionData &gstate,
+static void YAMLRowsSink(ExecutionContext &context, CompatCopyBindData bind_data, GlobalFunctionData &gstate,
                          LocalFunctionData &lstate, DataChunk &input) {
 	auto &local_state = lstate.Cast<YAMLRowsLocalState>();
 	AppendYAMLRows(input, bind_data.Cast<YAMLRowsBindData>(), local_state.rows);
@@ -458,14 +458,14 @@ static void YAMLRowsSink(ExecutionContext &context, FunctionData &bind_data, Glo
 	}
 }
 
-static void YAMLRowsCombine(ExecutionContext &context, FunctionData &bind_data, GlobalFunctionData &gstate,
+static void YAMLRowsCombine(ExecutionContext &context, CompatCopyBindData bind_data, GlobalFunctionData &gstate,
                             LocalFunctionData &lstate) {
 	auto &local_state = lstate.Cast<YAMLRowsLocalState>();
 	gstate.Cast<YAMLRowsGlobalState>().Write(local_state.rows);
 	local_state.rows.clear();
 }
 
-static void YAMLRowsFinalize(ClientContext &context, FunctionData &bind_data, GlobalFunctionData &gstate) {
+static void YAMLRowsFinalize(ClientContext &context, CompatCopyBindData bind_data, GlobalFunctionData &gstate) {
 	gstate.Cast<YAMLRowsGlobalState>().Close();
 }
 
@@ -479,7 +479,7 @@ static CopyFunctionExecutionMode YAMLRowsExecutionMode(bool preserve_insertion_o
 	return CopyFunctionExecutionMode::REGULAR_COPY_TO_FILE;
 }
 
-static unique_ptr<PreparedBatchData> YAMLRowsPrepareBatch(ClientContext &context, FunctionData &bind_data,
+static unique_ptr<PreparedBatchData> YAMLRowsPrepareBatch(ClientContext &context, CompatCopyBindData bind_data,
                                                           GlobalFunctionData &gstate,
                                                           unique_ptr<ColumnDataCollection> collection) {
 	auto batch = make_uniq<YAMLRowsBatch>();
@@ -490,7 +490,7 @@ static unique_ptr<PreparedBatchData> YAMLRowsPrepareBatch(ClientContext &context
 	return std::move(batch);
 }
 
-static void YAMLRowsFlushBatch(ClientContext &context, FunctionData &bind_data, GlobalFunctionData &gstate,
+static void YAMLRowsFlushBatch(ClientContext &context, CompatCopyBindData bind_data, GlobalFunctionData &gstate,
                                PreparedBatchData &batch) {
 	gstate.Cast<YAMLRowsGlobalState>().Write(batch.Cast<YAMLRowsBatch>().rows);
 }

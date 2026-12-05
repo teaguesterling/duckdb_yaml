@@ -232,7 +232,10 @@ inline const LogicalType &CompatExprReturnType(const Expression &e) {
 inline vector<unique_ptr<Expression>> &CompatBoundChildren(BoundFunctionExpression &e) {
 	return e.GetChildrenMutable();
 }
-inline unique_ptr<FunctionData> &CompatBoundBindInfo(BoundFunctionExpression &e) {
+// The bind data's holder differs past v2.0: unique_ptr<FunctionData> on v2.0.x, cow_ptr<FunctionData> on DuckDB main
+// (read at duckdb/duckdb 68f07121de). The return type is DuckDB's own declaration, so no version is written down;
+// both holders give operator->, which is all a caller uses.
+inline auto CompatBoundBindInfo(BoundFunctionExpression &e) -> decltype(e.BindInfoMutable()) {
 	return e.BindInfoMutable();
 }
 inline void CompatSetScalarReturnType(ScalarFunction &f, LogicalType t) {
@@ -348,7 +351,8 @@ namespace duckdb {
 inline const vector<unique_ptr<Expression>> &CompatBoundChildren(const BoundFunctionExpression &e) {
 	return e.GetChildren();
 }
-inline const unique_ptr<FunctionData> &CompatBoundBindInfo(const BoundFunctionExpression &e) {
+// As the mutable overload above: the holder is whatever DuckDB's BindInfo() declares.
+inline auto CompatBoundBindInfo(const BoundFunctionExpression &e) -> decltype(e.BindInfo()) {
 	return e.BindInfo();
 }
 #else
@@ -697,5 +701,44 @@ static_assert(CompatHasFromValue<HasFromValueProbe>::value, "CompatHasFromValue 
 static_assert(!CompatHasFromValue<NoFromValueProbe>::value,
               "CompatHasFromValue must not fire without FromValue (v1.5 shape)");
 } // namespace compat_detail
+
+} // namespace duckdb
+
+// === DuckDB main (past v2.0) shims for COPY TO (appended) ===
+//
+// Two changes on DuckDB main (read at duckdb/duckdb 68f07121de), each found from DuckDB's own declarations, so no
+// version is written down. The callback trait is the one in plinking_duck's duckdb_compat.hpp (793092a).
+#include "duckdb/function/copy_function.hpp"
+#include "duckdb/common/serializer/buffered_file_writer.hpp"
+
+namespace duckdb {
+
+template <class F>
+struct CompatCallbackArg1;
+template <class R, class A0, class A1, class... AS>
+struct CompatCallbackArg1<R (*)(A0, A1, AS...)> {
+	using type = A1;
+};
+
+//! The bind-data parameter of copy_to_sink and the other COPY TO callbacks: FunctionData & (v2.0) or
+//! const FunctionData & (main). Declare the callbacks with it.
+using CompatCopyBindData = typename CompatCallbackArg1<copy_to_sink_t>::type;
+
+//! BufferedFileWriter takes the client's Context on main, to count the query's I/O, and no Context on v2.0. The
+//! `int` overload exists only where that constructor does. C++17 elides the copy, so the writer need not move.
+template <class CLIENT>
+auto CompatBufferedFileWriterImpl(CLIENT &context, const string &path, const FileOpenFlags &flags, int)
+    -> decltype(BufferedFileWriter(FileSystem::GetFileSystem(context), context.GetContext(), path, flags)) {
+	return BufferedFileWriter(FileSystem::GetFileSystem(context), context.GetContext(), path, flags);
+}
+template <class CLIENT>
+BufferedFileWriter CompatBufferedFileWriterImpl(CLIENT &context, const string &path, const FileOpenFlags &flags, long) {
+	return BufferedFileWriter(FileSystem::GetFileSystem(context), path, flags);
+}
+//! Call this rather than the BufferedFileWriter constructor.
+inline BufferedFileWriter CompatBufferedFileWriter(ClientContext &context, const string &path,
+                                                   const FileOpenFlags &flags) {
+	return CompatBufferedFileWriterImpl(context, path, flags, 0);
+}
 
 } // namespace duckdb
