@@ -10,11 +10,11 @@
 #include "duckdb/common/types/uuid.hpp"
 #include "duckdb/common/types.hpp"
 #include "duckdb/common/error_data.hpp"
+#include "duckdb/common/types/value_map.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <limits>
-#include <unordered_set>
 
 namespace duckdb {
 
@@ -566,16 +566,30 @@ static Value YAMLNodeToValueImpl(const YAML::Node &node, const LogicalType &targ
 			const auto &value_type = MapType::ValueType(target_type);
 			vector<Value> keys;
 			vector<Value> values;
-			std::unordered_set<string> seen_keys;
+			// The set Value::MAP checks its keys with, so keys with different text that DuckDB counts as equal (0.0 and
+			// -0.0 under DOUBLE) are found here too, and the error can name them.
+			value_set_t seen_keys;
 			for (auto it = node.begin(); it != node.end(); ++it) {
 				auto key = YAMLNodeToValueImpl(it->first, key_type, strict, budget, nullptr, string());
 				// A MAP cannot hold a NULL key or a repeated key. The map does not fit, and Value::MAP would throw past
 				// ignore_errors and lose the rest of the file.
-				if (key.IsNull() || !seen_keys.insert(key.ToString()).second) {
+				string cause;
+				if (key.IsNull()) {
+					cause = "a null key";
+				} else {
+					auto seen = seen_keys.insert(key);
+					if (!seen.second) {
+						const auto first = seen.first->ToString();
+						const auto again = key.ToString();
+						cause = first == again ? "the key \"" + again + "\" twice"
+						                       : "the keys \"" + first + "\" and \"" + again +
+						                             "\", which are equal as " + key_type.ToString() + ",";
+					}
+				}
+				if (!cause.empty()) {
 					if (!strict) {
 						return Value(target_type);
 					}
-					const auto cause = key.IsNull() ? string("a null key") : "the key \"" + key.ToString() + "\" twice";
 					throw InvalidInputException("Cannot read a map with %s as %s. Set 'ignore_errors' to read this map "
 					                            "as NULL.",
 					                            cause, target_type.ToString());
@@ -583,9 +597,9 @@ static Value YAMLNodeToValueImpl(const YAML::Node &node, const LogicalType &targ
 				keys.push_back(std::move(key));
 				values.push_back(YAMLNodeToValueImpl(it->second, value_type, strict, budget, nullptr, string()));
 			}
-			// The check above compares text, so keys that DuckDB counts as equal (0.0 and -0.0) still reach Value::MAP.
-			// A map whose keys it refuses is a mismatch of this value, never of the whole file. Value::MAP raises
-			// InvalidInputException for its key checks; any other exception, such as std::bad_alloc, is not a mismatch.
+			// The checks above are Value::MAP's own, so it should not throw. Its key checks raise
+			// InvalidInputException, a mismatch of this value only; any other exception, such as std::bad_alloc, is not
+			// a mismatch.
 			try {
 				return Value::MAP(key_type, value_type, std::move(keys), std::move(values));
 			} catch (const InvalidInputException &e) {
