@@ -1,6 +1,6 @@
 site_name: DuckDB YAML Extension
 site_description: Read, write, and query YAML files directly in DuckDB
-site_url: https://duckdb-yaml.readthedocs.io/
+site_url: !ENV [READTHEDOCS_CANONICAL_URL, "https://duckdb-yaml.readthedocs.io/en/latest/"]
 repo_url: https://github.com/teaguesterling/duckdb_yaml
 repo_name: teaguesterling/duckdb_yaml
 edit_uri: edit/main/docs/
@@ -46,6 +46,23 @@ theme:
 plugins:
   - search
   - autorefs
+  - llmstxt:
+      full_output: llms-full.txt
+      sections:
+        Docs:
+          - "index.md"
+          - "NEW_FEATURES.md"
+          - "NEXT_README.md"
+          - "UPDATING.md"
+          - "contributing.md"
+          - "yaml_column_types.md"
+          - "yaml_extraction_functions.md"
+          - "examples/*.md"
+          - "functions/*.md"
+          - "getting-started/*.md"
+          - "guide/*.md"
+          - "reference/*.md"
+          - "recipes/*.md"
 
 markdown_extensions:
   - abbr
@@ -94,6 +111,9 @@ extra:
 extra_css:
   - stylesheets/extra.css
 
+exclude_docs: |
+  briefs/
+
 nav:
   - Home: index.md
   - Getting Started:
@@ -125,4 +145,11 @@ nav:
     - Configuration Files: examples/config-files.md
     - Blog & Documentation: examples/blog-docs.md
     - Data Migration: examples/data-migration.md
+  - Recipes:
+    - recipes/index.md
+    - "Load a folder of YAML files that do not have the same keys": recipes/load-yaml-files-with-different-keys.md
+    - "Read YAML files from a web server": recipes/read-yaml-from-a-web-server.md
+    - "Set the column types yourself for nested and uneven YAML": recipes/set-the-column-types-yourself.md
+    - "Query the CI workflow files of several repositories": recipes/query-ci-workflows-across-repositories.md
+    - "Write a query result as YAML": recipes/write-query-results-as-yaml.md
   - Contributing: contributing.md
