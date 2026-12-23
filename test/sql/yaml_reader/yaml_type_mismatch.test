@@ -364,3 +364,22 @@ statement error
 SELECT a FROM read_yaml('test/yaml/bad_utf8_cont.yaml', columns={'a': 'INTEGER'});
 ----
 Cannot read "\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80" as INTEGER
+
+#--- The escaped form of invalid text cannot be mistaken for the text it shows (#97, review nits)
+# Byte 0x80 then 0xff
+statement error
+SELECT a FROM read_yaml('test/yaml/bad_utf8_x80_ff.yaml', columns={'a': 'INTEGER'});
+----
+Cannot read "\x80\xff" as INTEGER
+
+# The file text \x80 (backslash, x, 8, 0) then byte 0xff: the backslash is escaped, so it differs from byte 0x80
+statement error
+SELECT a FROM read_yaml('test/yaml/bad_utf8_bs_x80_ff.yaml', columns={'a': 'INTEGER'});
+----
+Cannot read "\\x80\xff" as INTEGER
+
+# A valid character inside an invalid text stays as it is
+statement error
+SELECT a FROM read_yaml('test/yaml/bad_utf8_e_ff.yaml', columns={'a': 'INTEGER'});
+----
+Cannot read "é\xff" as INTEGER

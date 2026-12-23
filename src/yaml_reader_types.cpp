@@ -296,7 +296,8 @@ static bool IsIntegerInexactAsDouble(const YAML::Node &node) {
 
 // Input text quoted in an error, cut so that a hostile file cannot make an error message of its own size.
 // The cut backs off to the start of a UTF-8 character, so the message stays valid UTF-8. Text that is not valid UTF-8
-// is shown as its first 100 bytes, with each byte from 0x80 up as \xNN, so the message is valid UTF-8 as well.
+// is shown as its first 100 bytes. Valid characters stay as they are. Each other byte from 0x80 up is shown as \xNN,
+// and a backslash as \\, so that a shown \x80 is never the plain text \x80 of the file.
 static string ErrorExcerpt(const string &text) {
 	idx_t n = MinValue<idx_t>(text.size(), 100);
 	while (n > 0 && n < text.size() && (static_cast<uint8_t>(text[n]) & 0xC0) == 0x80) {
@@ -306,16 +307,40 @@ static string ErrorExcerpt(const string &text) {
 		return text.substr(0, n);
 	}
 	static const char HEX[] = "0123456789abcdef";
+	const idx_t limit = MinValue<idx_t>(text.size(), 100);
 	string escaped;
-	for (idx_t i = 0; i < MinValue<idx_t>(text.size(), 100); i++) {
+	idx_t i = 0;
+	while (i < limit) {
 		const auto byte = static_cast<uint8_t>(text[i]);
 		if (byte < 0x80) {
+			if (byte == '\\') {
+				escaped += '\\';
+			}
 			escaped += static_cast<char>(byte);
-		} else {
-			escaped += "\\x";
-			escaped += HEX[byte >> 4];
-			escaped += HEX[byte & 0xF];
+			i++;
+			continue;
 		}
+		// Length of the character that starts here, when it is valid UTF-8
+		idx_t len = 0;
+		if ((byte & 0xE0) == 0xC0) {
+			len = 2;
+		} else if ((byte & 0xF0) == 0xE0) {
+			len = 3;
+		} else if ((byte & 0xF8) == 0xF0) {
+			len = 4;
+		}
+		if (len > 0 && i + len <= text.size() && Utf8Proc::IsValid(text.c_str() + i, len)) {
+			if (i + len > limit) {
+				break; // A cut never splits a valid character
+			}
+			escaped.append(text, i, len);
+			i += len;
+			continue;
+		}
+		escaped += "\\x";
+		escaped += HEX[byte >> 4];
+		escaped += HEX[byte & 0xF];
+		i++;
 	}
 	return escaped;
 }
