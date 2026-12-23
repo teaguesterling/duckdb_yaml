@@ -10,6 +10,7 @@
 #include "duckdb/common/types/uuid.hpp"
 #include "duckdb/common/types.hpp"
 #include "duckdb/common/error_data.hpp"
+#include "utf8proc_wrapper.hpp"
 #include "duckdb/common/types/value_map.hpp"
 #include <algorithm>
 #include <cctype>
@@ -294,13 +295,54 @@ static bool IsIntegerInexactAsDouble(const YAML::Node &node) {
 }
 
 // Input text quoted in an error, cut so that a hostile file cannot make an error message of its own size.
-// The cut backs off to the start of a UTF-8 character, so the message stays valid UTF-8.
+// The cut backs off to the start of a UTF-8 character, so the message stays valid UTF-8. Text that is not valid UTF-8
+// is shown as its first 100 bytes. Valid characters stay as they are. Each other byte from 0x80 up is shown as \xNN,
+// and a backslash as \\, so that a shown \x80 is never the plain text \x80 of the file.
 static string ErrorExcerpt(const string &text) {
 	idx_t n = MinValue<idx_t>(text.size(), 100);
 	while (n > 0 && n < text.size() && (static_cast<uint8_t>(text[n]) & 0xC0) == 0x80) {
 		n--;
 	}
-	return text.substr(0, n);
+	if (text.empty() || (n > 0 && Utf8Proc::IsValid(text.c_str(), n))) {
+		return text.substr(0, n);
+	}
+	static const char HEX[] = "0123456789abcdef";
+	const idx_t limit = MinValue<idx_t>(text.size(), 100);
+	string escaped;
+	idx_t i = 0;
+	while (i < limit) {
+		const auto byte = static_cast<uint8_t>(text[i]);
+		if (byte < 0x80) {
+			if (byte == '\\') {
+				escaped += '\\';
+			}
+			escaped += static_cast<char>(byte);
+			i++;
+			continue;
+		}
+		// Length of the character that starts here, when it is valid UTF-8
+		idx_t len = 0;
+		if ((byte & 0xE0) == 0xC0) {
+			len = 2;
+		} else if ((byte & 0xF0) == 0xE0) {
+			len = 3;
+		} else if ((byte & 0xF8) == 0xF0) {
+			len = 4;
+		}
+		if (len > 0 && i + len <= text.size() && Utf8Proc::IsValid(text.c_str() + i, len)) {
+			if (i + len > limit) {
+				break; // A cut never splits a valid character
+			}
+			escaped.append(text, i, len);
+			i += len;
+			continue;
+		}
+		escaped += "\\x";
+		escaped += HEX[byte >> 4];
+		escaped += HEX[byte & 0xF];
+		i++;
+	}
+	return escaped;
 }
 
 // A value that the column type cannot hold. Strict callers raise an error, because NULL here is data lost in silence.
@@ -581,6 +623,15 @@ static Value YAMLNodeToValueImpl(const YAML::Node &node, const LogicalType &targ
 			value_set_t seen_keys;
 			for (auto it = node.begin(); it != node.end(); ++it) {
 				auto key = YAMLNodeToValueImpl(it->first, key_type, strict, budget, nullptr, string());
+				// A FLOAT or DECIMAL key reads as its text. Cast it, so that keys DuckDB counts as equal (0.0 and -0.0,
+				// 1.0 and 1.00) are found below and named. A key that does not cast stays as it is, and Value::MAP
+				// raises its own error.
+				if (!key.IsNull() && key.type() != key_type) {
+					auto cast_key = key.DefaultTryCastAs(key_type);
+					if (cast_key) {
+						key = std::move(*cast_key);
+					}
+				}
 				// A MAP cannot hold a NULL key or a repeated key. The map does not fit, and Value::MAP would throw past
 				// ignore_errors and lose the rest of the file.
 				string cause;

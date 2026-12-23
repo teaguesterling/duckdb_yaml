@@ -346,3 +346,40 @@ query II
 SELECT count(*), count(a) FROM read_yaml('__TEST_DIR__/null_row.yaml');
 ----
 3	2
+
+#--- An error never echoes invalid UTF-8 from the file (#97). A byte that is not valid UTF-8 shows as a backslash escape.
+statement error
+SELECT a FROM read_yaml('test/yaml/bad_utf8_short.yaml', columns={'a': 'INTEGER'});
+----
+Cannot read "\x80\x80\x80\x80\x80" as INTEGER
+
+# A stray lead byte before byte 100
+statement error
+SELECT a FROM read_yaml('test/yaml/bad_utf8_lead.yaml', columns={'a': 'INTEGER'});
+----
+aaaaa\xf0" as INTEGER
+
+# 200 continuation bytes: the excerpt is the first 100 bytes, not empty
+statement error
+SELECT a FROM read_yaml('test/yaml/bad_utf8_cont.yaml', columns={'a': 'INTEGER'});
+----
+Cannot read "\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80" as INTEGER
+
+#--- The escaped form of invalid text cannot be mistaken for the text it shows (#97, review nits)
+# Byte 0x80 then 0xff
+statement error
+SELECT a FROM read_yaml('test/yaml/bad_utf8_x80_ff.yaml', columns={'a': 'INTEGER'});
+----
+Cannot read "\x80\xff" as INTEGER
+
+# The file text \x80 (backslash, x, 8, 0) then byte 0xff: the backslash is escaped, so it differs from byte 0x80
+statement error
+SELECT a FROM read_yaml('test/yaml/bad_utf8_bs_x80_ff.yaml', columns={'a': 'INTEGER'});
+----
+Cannot read "\\x80\xff" as INTEGER
+
+# A valid character inside an invalid text stays as it is
+statement error
+SELECT a FROM read_yaml('test/yaml/bad_utf8_e_ff.yaml', columns={'a': 'INTEGER'});
+----
+Cannot read "é\xff" as INTEGER
